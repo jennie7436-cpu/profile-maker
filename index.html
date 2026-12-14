@@ -190,7 +190,7 @@ table.ft.kv>tbody>tr>th{width:25mm}
 table.ft .cen{text-align:center}
 .ft-cap{font-size:11pt;font-weight:700;margin:5mm 0 1.6mm;color:#222;break-after:avoid}
 .ft-cap::before{content:'■ ';color:var(--c)}
-.pledge{text-align:center;margin-top:9mm;font-size:10.5pt;line-height:2.1;break-inside:avoid}
+.pledge{text-align:center;margin-top:9mm;padding-bottom:5mm;font-size:10.5pt;line-height:2.1;break-inside:avoid}
 .pledge .sig{font-size:12pt;font-weight:700;margin-top:2mm}
 .pledge .sig .in{position:relative;display:inline-block}
 .pledge .sig .stamp{position:absolute;left:50%;top:50%;width:17mm;height:17mm;transform:translate(-50%,-50%);object-fit:contain;mix-blend-mode:multiply;pointer-events:none}
@@ -203,7 +203,7 @@ table.ft .cen{text-align:center}
 .pledge .to{font-size:13pt;font-weight:800;margin-top:6mm}
 
 /* ---------- 휴대폰 ---------- */
-@media (max-width:980px){
+@media screen and (max-width:980px){
   .wrap{grid-template-columns:1fr;padding:10px}
   .mtabs{display:flex;position:sticky;top:52px;z-index:25;background:#fff;border-bottom:1px solid var(--line)}
   .mtabs button{flex:1;padding:10px;border:0;background:none;font-weight:700;color:var(--muted)}
@@ -215,17 +215,18 @@ table.ft .cen{text-align:center}
 }
 
 /* ---------- 인쇄: 종이만 ---------- */
-@page{size:A4;margin:14mm 0}
+/* 위아래 여백을 종이 여백(@page)이 아니라 쪽마다 반복되는 안쪽 여백으로: 크롬이 여백에 파일 주소 · 날짜를 찍지 못하게 */
+@page{size:A4;margin:0}
 @media print{
   html,body{background:#fff}
   .top,.mtabs,.editor,.pbar,#toast,#modal,.pg-guide{display:none!important}
   body.locked main{display:none!important}
   body.locked::after{content:'파트너 회원 확인 후 인쇄할 수 있어요 (위의 PDF · 인쇄 단추를 눌러 주세요)';display:block;padding:20mm;text-align:center}
   .wrap{display:block;padding:0;max-width:none}
-  .preview{position:static;max-height:none;overflow:visible;background:#fff;border-radius:0}
+  .preview{display:block!important;position:static;max-height:none;overflow:visible;background:#fff;border-radius:0}
   .stage{padding:0;display:block}
   .zoomwrap{transform:none!important;height:auto!important}
-  .sheet{box-shadow:none;padding:0 15mm;min-height:0;width:auto}
+  .sheet{box-shadow:none;padding:14mm 15mm;min-height:0!important;width:auto;-webkit-box-decoration-break:clone;box-decoration-break:clone}
   .side{margin:0 -15mm;min-height:0}
   .side .sd,.side .mn{padding-top:0}
   .sheet,.sheet *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -897,7 +898,36 @@ function renderSheet(){
 let fitNote='';
 function rawPages(){
   const sh=$('#sheet'); sh.querySelectorAll('.pg-guide').forEach(x=>x.remove()); sh.style.minHeight='';
-  const mm=sh.offsetWidth/210, body=sh.scrollHeight - 28*mm, per=269*mm;
+  const mm=sh.offsetWidth/210, per=269*mm;
+  let body=sh.scrollHeight - 28*mm;
+  if(body<=0) return 1;
+  // 인쇄 때처럼 '쪽에서 안 끊기는' 칸(break-inside:avoid)이 쪽 끝에 걸리면 다음 쪽으로 미뤄서 셈
+  const r0=sh.getBoundingClientRect(), k=(r0.width/sh.offsetWidth)||1, top0=r0.top/k+14*mm;
+  // 반 쪽보다 긴 칸(출강 기관 전체 등)은 통째로 넘기면 빈자리가 크게 남으니 쪽 사이에서 나눠지게 함
+  sh.querySelectorAll('*').forEach(e=>{ if(getComputedStyle(e).breakInside==='avoid' && e.offsetHeight>per*0.5) e.style.breakInside='auto'; });
+  const units=[...sh.querySelectorAll('*')].filter(e=>getComputedStyle(e).breakInside==='avoid')
+    .map(e=>{ const r=e.getBoundingClientRect(); return [r.top/k-top0, r.bottom/k-top0, e]; })
+    .filter(([t,b])=>b-t>0 && b-t<per).sort((a,b)=>a[0]-b[0]);
+  let shift=0; const tblPage=new Map();
+  for(const [t0,b0,e] of units){
+    let t=t0+shift, b=b0+shift, end=(Math.floor(t/per)+1)*per;
+    if(b>end+0.5){
+      // 같이 넘어가는 것: 표의 첫 줄이면 표 머리줄, 바로 앞 제목(break-after:avoid)
+      let a=t0, n=e;
+      if(e.tagName==='TR'){ const tb=e.closest('table'); if(tb && tb.tBodies[0] && tb.tBodies[0].rows[0]===e){ n=tb; a=Math.min(a, tb.getBoundingClientRect().top/k-top0); } }
+      for(let up=0; n && n!==sh && up<4; up++){
+        const p=n.previousElementSibling;
+        if(p){ if(getComputedStyle(p).breakAfter==='avoid'){ a=Math.min(a, p.getBoundingClientRect().top/k-top0); n=p; continue; } break; }
+        n=n.parentElement;
+      }
+      const at=Math.max(a+shift, end-per);
+      shift+=end-at; t=end;
+    }
+    // 표가 다음 쪽으로 이어지면 맨 윗줄(thead)이 다시 찍힘
+    const tb=e.tagName==='TR' && e.parentElement.tagName==='TBODY' ? e.closest('table') : null, th=tb && tb.tHead;
+    if(th){ const p=Math.floor(t/per); if(tblPage.has(tb) && tblPage.get(tb)!==p){ shift+=th.offsetHeight; } tblPage.set(tb,p); }
+  }
+  body+=shift;
   return Math.max(1, Math.ceil((body-2)/per));
 }
 /* 쪽 나눔 표시: 인쇄 여백(위아래 14mm) 기준으로 한 쪽 = 269mm */
